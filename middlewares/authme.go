@@ -2,6 +2,7 @@ package middlewares
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,18 +16,20 @@ import (
 var ErrUnauthenticated = errors.New("unauthenticated")
 
 // meResponse is auth's /auth/me body as the REST gateway encodes it: int64 as a
-// string, StringValue wrappers as bare strings, grants as {"actions": [...]}.
+// string, StringValue wrappers as bare strings, grants and scopes as
+// {"actions": [...]} and {"actions": {"view": "team"}}.
 type meResponse struct {
-	ID          json.Number                           `json:"id"`
-	UUID        string                                `json:"uuid"`
-	Email       wrappedString                         `json:"email"`
-	Roles       []string                              `json:"roles"`
-	Permissions map[string]struct{ Actions []string } `json:"permissions"`
-	Mobile      wrappedString                         `json:"mobile"`
-	FirstName   wrappedString                         `json:"first_name"`
-	LastName    wrappedString                         `json:"last_name"`
-	Gender      wrappedString                         `json:"gender"`
-	Birthdate   wrappedString                         `json:"birthdate"`
+	ID          json.Number                                    `json:"id"`
+	UUID        string                                         `json:"uuid"`
+	Email       wrappedString                                  `json:"email"`
+	Roles       []string                                       `json:"roles"`
+	Permissions map[string]struct{ Actions []string }          `json:"permissions"`
+	Scopes      map[string]struct{ Actions map[string]string } `json:"scopes"`
+	Mobile      wrappedString                                  `json:"mobile"`
+	FirstName   wrappedString                                  `json:"first_name"`
+	LastName    wrappedString                                  `json:"last_name"`
+	Gender      wrappedString                                  `json:"gender"`
+	Birthdate   wrappedString                                  `json:"birthdate"`
 }
 
 // wrappedString reads a google.protobuf.StringValue, which the gateway sends as
@@ -62,32 +65,42 @@ func NewAuthMeFunc(authURL string, client *http.Client) AuthServiceFunc {
 	endpoint := strings.TrimRight(authURL, "/") + "/auth/me"
 
 	return func(token string) (*User, error) {
-		req, err := http.NewRequest(http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, fmt.Errorf("build /auth/me request: %w", err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("auth service unreachable: %w", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		switch {
-		case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusNotFound:
-			return nil, ErrUnauthenticated
-		case resp.StatusCode != http.StatusOK:
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			return nil, fmt.Errorf("auth service: status %d: %s", resp.StatusCode, body)
-		}
-
 		var me meResponse
-		if err := json.NewDecoder(resp.Body).Decode(&me); err != nil {
-			return nil, fmt.Errorf("decode /auth/me: %w", err)
+		if err := getFromAuth(context.Background(), client, endpoint, token, &me); err != nil {
+			return nil, err
 		}
 		return me.user(), nil
 	}
+}
+
+// getFromAuth GETs url from auth with the caller's token and decodes its JSON
+// answer into out. A rejected token (401, or 404 for a user auth no longer has)
+// is ErrUnauthenticated; anything else but 200 is an error naming the status.
+func getFromAuth(ctx context.Context, client *http.Client, url, token string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("build %s request: %w", url, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("auth service unreachable: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusNotFound:
+		return ErrUnauthenticated
+	case resp.StatusCode != http.StatusOK:
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("auth service: status %d: %s", resp.StatusCode, body)
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode %s: %w", url, err)
+	}
+	return nil
 }
 
 func (me meResponse) user() *User {
@@ -108,6 +121,12 @@ func (me meResponse) user() *User {
 		u.Permissions = make(Permissions, len(me.Permissions))
 		for resource, g := range me.Permissions {
 			u.Permissions[resource] = g.Actions
+		}
+	}
+	if len(me.Scopes) > 0 {
+		u.Scopes = make(Scopes, len(me.Scopes))
+		for resource, g := range me.Scopes {
+			u.Scopes[resource] = g.Actions
 		}
 	}
 	return u
