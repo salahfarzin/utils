@@ -19,19 +19,31 @@ type User struct {
 	// Permissions are set when the user came from auth's /auth/me (see
 	// NewAuthMeFunc); they are not forwarded in x-user-* headers.
 	Permissions Permissions `json:"permissions"`
-	IsActive    *bool       `json:"is_active"`
-	Mobile      *string     `json:"mobile"`
-	FirstName   *string     `json:"first_name"`
-	LastName    *string     `json:"last_name"`
-	Gender      *string     `json:"gender"`
-	Birthdate   *string     `json:"birthdate"`
-	CreatedAt   time.Time   `json:"created_at"`
-	UpdatedAt   time.Time   `json:"updated_at"`
-	Avatar      *string     `json:"avatar"`
+	// Scopes say whose records each granted action covers (see Scope). Like
+	// Permissions they come from auth's /auth/me only: a user built from the
+	// x-user-* headers has none, so every action then reads as own.
+	Scopes    Scopes    `json:"scopes"`
+	IsActive  *bool     `json:"is_active"`
+	Mobile    *string   `json:"mobile"`
+	FirstName *string   `json:"first_name"`
+	LastName  *string   `json:"last_name"`
+	Gender    *string   `json:"gender"`
+	Birthdate *string   `json:"birthdate"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Avatar    *string   `json:"avatar"`
 }
 
 // Context key for user info
 var UserKey = &struct{}{}
+
+// tokenContextKey is the context key of the access token AuthMiddleware verified,
+// for handlers that pass the caller's token on to another service (see
+// TokenFromContext). Its own type: pointers to zero-size values such as UserKey
+// can share an address, so they must not be used as keys alongside it.
+type tokenContextKey struct{}
+
+var tokenKey = tokenContextKey{}
 
 // GetUser retrieves user info from context
 func GetUser(ctx context.Context) (*User, bool) {
@@ -60,8 +72,9 @@ func AuthMiddleware(authService AuthServiceFunc) Middleware {
 				return
 			}
 
-			// Set user in context for HTTP handlers
+			// Set user and token in context for HTTP handlers
 			ctx := context.WithValue(r.Context(), UserKey, user)
+			ctx = context.WithValue(ctx, tokenKey, token)
 
 			// Set headers for gRPC-Gateway to forward as metadata
 			r.Header.Set("x-user-id", user.ID)
@@ -71,6 +84,16 @@ func AuthMiddleware(authService AuthServiceFunc) Middleware {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// TokenFromContext is the caller's access token: the one AuthMiddleware verified
+// for an HTTP request, or the one AuthUnaryInterceptor and AuthStreamInterceptor
+// find on a gRPC call. "" when there is none.
+func TokenFromContext(ctx context.Context) string {
+	if token, ok := ctx.Value(tokenKey).(string); ok && token != "" {
+		return token
+	}
+	return TokenFromIncomingContext(ctx)
 }
 
 func ExtractToken(r *http.Request) string {
