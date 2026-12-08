@@ -25,6 +25,7 @@ type meResponse struct {
 	Roles       []string                                       `json:"roles"`
 	Permissions map[string]struct{ Actions []string }          `json:"permissions"`
 	Scopes      map[string]struct{ Actions map[string]string } `json:"scopes"`
+	Team        []string                                       `json:"team"`
 	Mobile      wrappedString                                  `json:"mobile"`
 	FirstName   wrappedString                                  `json:"first_name"`
 	LastName    wrappedString                                  `json:"last_name"`
@@ -113,6 +114,7 @@ func (me meResponse) user() *User {
 		LastName:  me.LastName.value,
 		Gender:    me.Gender.value,
 		Birthdate: me.Birthdate.value,
+		Team:      me.Team,
 	}
 	if me.Email.value != nil {
 		u.Email = *me.Email.value
