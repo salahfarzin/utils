@@ -15,6 +15,8 @@ Reusable utilities for Go projects supporting both REST (HTTP) and gRPC APIs.
   [docs/telemetry.md](docs/telemetry.md).
 - **Audit events** (`audit`): who did what to which record, with the nested
   before/after diff, published to Kafka. See [docs/audit.md](docs/audit.md).
+- **Jalali dates** (`jalali`): Gregorian to Jalali (Persian) dates, and the start
+  of a Jalali month in Tehran.
 
 ## Usage
 
