@@ -22,7 +22,11 @@ type User struct {
 	// Scopes say whose records each granted action covers (see Scope). Like
 	// Permissions they come from auth's /auth/me only: a user built from the
 	// x-user-* headers has none, so every action then reads as own.
-	Scopes    Scopes    `json:"scopes"`
+	Scopes Scopes `json:"scopes"`
+	// Team is the uuids of the members of the teams the user leads, for a scope
+	// of team (see Visible). auth's /auth/me sends it only when one of Scopes is
+	// team; it is empty otherwise, and for a user built from headers.
+	Team      []string  `json:"team"`
 	IsActive  *bool     `json:"is_active"`
 	Mobile    *string   `json:"mobile"`
 	FirstName *string   `json:"first_name"`

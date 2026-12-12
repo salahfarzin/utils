@@ -1,7 +1,6 @@
 package middlewares
 
 import (
-	"context"
 	"crypto/sha256"
 	"sync"
 	"time"
@@ -67,24 +66,5 @@ func CachedAuth(authenticate AuthServiceFunc, ttl time.Duration) AuthServiceFunc
 		}
 		cache.put(token, user)
 		return user, nil
-	}
-}
-
-// CachedTeam wraps team so that a caller's team is trusted for ttl without asking
-// again. Answers are keyed by the SHA-256 of the caller's token (TokenFromContext),
-// and errors are never cached. Keep ttl at a minute or less, as with CachedAuth.
-func CachedTeam(team TeamFunc, ttl time.Duration) TeamFunc {
-	cache := newTokenCache[[]string](ttl)
-	return func(ctx context.Context) ([]string, error) {
-		token := TokenFromContext(ctx)
-		if uuids, ok := cache.get(token); ok {
-			return uuids, nil
-		}
-		uuids, err := team(ctx)
-		if err != nil {
-			return nil, err
-		}
-		cache.put(token, uuids)
-		return uuids, nil
 	}
 }
