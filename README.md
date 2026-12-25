@@ -17,6 +17,9 @@ Reusable utilities for Go projects supporting both REST (HTTP) and gRPC APIs.
   before/after diff, published to Kafka. See [docs/audit.md](docs/audit.md).
 - **Jalali dates** (`jalali`): Gregorian to Jalali (Persian) dates, and the start
   of a Jalali month in Tehran.
+- **PDF printing** (`printer`): HTML to PDF through the shared Gotenberg container,
+  with a bound on prints at once (`ErrBusy`), and optionally a wait for a page its
+  own script renders and PDF bookmarks from its headings (`Options`).
 
 ## Usage
 
