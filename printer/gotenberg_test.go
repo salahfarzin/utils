@@ -110,8 +110,8 @@ func TestGotenbergOptions(t *testing.T) {
 	if got.fields["waitForExpression"] != "window.ready" || got.fields["generateDocumentOutline"] != "true" {
 		t.Errorf("fields: %+v", got.fields)
 	}
-	if g.client.Timeout != time.Second {
-		t.Errorf("timeout %v", g.client.Timeout)
+	if g.timeout != time.Second || g.maxWait != defaultMaxWait || g.client.Timeout != 0 {
+		t.Errorf("timeout %v, max wait %v, client timeout %v", g.timeout, g.maxWait, g.client.Timeout)
 	}
 }
 

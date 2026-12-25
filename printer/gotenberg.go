@@ -22,18 +22,23 @@ const maxPDFBytes = 32 << 20
 // defaultTimeout bounds one print, outline steps included.
 const defaultTimeout = 60 * time.Second
 
-// ErrBusy is returned when every print slot stayed taken until the request
-// gave up.
+// defaultMaxWait bounds the wait for a print slot.
+const defaultMaxWait = 10 * time.Second
+
+// ErrBusy is returned when every print slot stayed taken for MaxWait, or until
+// the request gave up.
 var ErrBusy = errors.New("printer: busy")
 
 // Gotenberg prints with Chromium's HTML route. It is safe for concurrent
 // use and prints at most the configured number of documents at once.
 type Gotenberg struct {
-	base   string // Gotenberg's URL
-	url    string // its Chromium HTML route
-	client *http.Client
-	slots  chan struct{}
-	opts   Options
+	base    string // Gotenberg's URL
+	url     string // its Chromium HTML route
+	client  *http.Client
+	slots   chan struct{}
+	opts    Options
+	timeout time.Duration
+	maxWait time.Duration
 }
 
 // Options says how a Gotenberg prints. The zero value prints a plain,
@@ -42,8 +47,14 @@ type Options struct {
 	// Concurrency is how many documents print at once (at least 1). One
 	// printer shared by a whole service bounds every print it makes.
 	Concurrency int
-	// Timeout bounds one print; 60 seconds when zero.
+	// Timeout bounds one print from the moment it has a slot: every request
+	// it makes, the outline's steps included, share it. 60 seconds when zero.
 	Timeout time.Duration
+	// MaxWait bounds the wait for a slot when every one is taken; the print
+	// is then ErrBusy, so a caller can answer "busy, retry" while its client
+	// is still there. 10 seconds when zero. The caller's context still ends
+	// the wait sooner.
+	MaxWait time.Duration
 	// WaitForExpression, when set, is a JavaScript expression Chromium
 	// waits on before printing, for a page its own script renders. Gotenberg
 	// runs it even where the page's JavaScript is off.
@@ -51,6 +62,11 @@ type Options struct {
 	// Outline gives the PDF bookmarks from the page's headings, and lets the
 	// page name them itself through its title (see OutlinePrefix).
 	Outline bool
+	// OnOutlineMismatch, when set, hears of a page whose headings Chromium's
+	// outline does not match one for one (headings is how many the page
+	// listed, bookmarks how many Chromium made). Such a PDF is printed again
+	// with no bookmarks rather than wrong ones; this says why.
+	OnOutlineMismatch func(headings, bookmarks int)
 }
 
 // NewGotenberg prints through the Gotenberg at baseURL (e.g.
@@ -61,12 +77,20 @@ func NewGotenberg(baseURL string, opts Options) *Gotenberg {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
+	maxWait := opts.MaxWait
+	if maxWait <= 0 {
+		maxWait = defaultMaxWait
+	}
 	return &Gotenberg{
-		base:   base,
-		url:    base + "/forms/chromium/convert/html",
-		client: &http.Client{Timeout: timeout},
-		slots:  make(chan struct{}, max(1, opts.Concurrency)),
-		opts:   opts,
+		base: base,
+		url:  base + "/forms/chromium/convert/html",
+		// No client timeout: it would restart with each request. PDF sets one
+		// deadline for the whole print instead.
+		client:  &http.Client{},
+		slots:   make(chan struct{}, max(1, opts.Concurrency)),
+		opts:    opts,
+		timeout: timeout,
+		maxWait: maxWait,
 	}
 }
 
@@ -81,16 +105,32 @@ type Document struct {
 	Footer []byte
 }
 
-// PDF prints doc.
+// PDF prints doc. It waits at most MaxWait for a slot, then has Timeout for
+// the whole print.
 func (g *Gotenberg) PDF(ctx context.Context, doc Document) ([]byte, error) {
+	wait := time.NewTimer(g.maxWait)
+	defer wait.Stop()
 	select {
 	case g.slots <- struct{}{}:
 		defer func() { <-g.slots }()
+	case <-wait.C:
+		return nil, fmt.Errorf("%w: no slot within %s", ErrBusy, g.maxWait)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("%w: %v", ErrBusy, ctx.Err())
 	}
 
-	body, contentType, err := g.form(doc)
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	out, err := g.convert(ctx, doc, g.opts.Outline)
+	if err != nil || !g.opts.Outline {
+		return out, err
+	}
+	return g.outline(ctx, doc, out)
+}
+
+// convert prints doc with Chromium, with its document outline or without.
+func (g *Gotenberg) convert(ctx context.Context, doc Document, outline bool) ([]byte, error) {
+	body, contentType, err := g.form(doc, outline)
 	if err != nil {
 		return nil, err
 	}
@@ -118,15 +158,12 @@ func (g *Gotenberg) PDF(ctx context.Context, doc Document) ([]byte, error) {
 	if !bytes.HasPrefix(out, []byte("%PDF-")) {
 		return nil, errors.New("printer: response is not a PDF")
 	}
-	if !g.opts.Outline {
-		return out, nil
-	}
-	return g.outline(ctx, out)
+	return out, nil
 }
 
 // form builds Gotenberg's multipart request. Gotenberg's Chromium prints
 // the file named index.html, with footer.html at the foot of each page.
-func (g *Gotenberg) form(doc Document) (io.Reader, string, error) {
+func (g *Gotenberg) form(doc Document, outline bool) (io.Reader, string, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	fields := [][2]string{
@@ -148,7 +185,7 @@ func (g *Gotenberg) form(doc Document) (io.Reader, string, error) {
 	if g.opts.WaitForExpression != "" {
 		fields = append(fields, [2]string{"waitForExpression", g.opts.WaitForExpression})
 	}
-	if g.opts.Outline {
+	if outline {
 		// Bookmarks from the page's headings, to move between sections.
 		fields = append(fields, [2]string{"generateDocumentOutline", "true"})
 	}

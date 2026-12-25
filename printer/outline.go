@@ -26,8 +26,11 @@ import (
 // headings the page marked, and puts the page's real title back.
 const OutlinePrefix = "psy-outline:"
 
-// outlineHint is the page's outline: its real title, and every heading
-// (h1-h6) in document order, as Chromium's outline lists them.
+// outlineHint is the page's outline: its real title, and its headings (h1-h6)
+// in document order, as Chromium's outline lists them. Chromium leaves out a
+// heading with no text and one hidden in print (display: none, visibility:
+// hidden), so the page leaves those out too; the printer drops any with no
+// text itself.
 type outlineHint struct {
 	Title    string           `json:"title"`
 	Headings []outlineHeading `json:"headings"`
@@ -51,7 +54,11 @@ const pdfName = "report.pdf"
 
 // outline rewrites pdf's bookmarks from the outline its page handed over,
 // and restores its title. A PDF whose page handed none is returned as it is.
-func (g *Gotenberg) outline(ctx context.Context, pdf []byte) ([]byte, error) {
+// Where Chromium's outline doesn't match the page's headings one for one, its
+// pages can't be trusted for them, and Gotenberg won't clear bookmarks (an
+// empty list writes nothing): doc is printed again without an outline, so the
+// PDF has no bookmarks rather than wrong ones.
+func (g *Gotenberg) outline(ctx context.Context, doc Document, pdf []byte) ([]byte, error) {
 	raw, err := g.engine(ctx, "metadata/read", pdf, nil)
 	if err != nil {
 		return nil, err
@@ -77,25 +84,40 @@ func (g *Gotenberg) outline(ctx context.Context, pdf []byte) ([]byte, error) {
 	if err := json.Unmarshal(raw, &read); err != nil {
 		return nil, fmt.Errorf("printer: read bookmarks: %w", err)
 	}
-	// Where Chromium's outline does not match the page's headings one for
-	// one, its pages cannot be trusted for them: the PDF has no bookmarks
-	// rather than wrong ones.
-	marks := []bookmark{}
-	if pages := flatten(read[pdfName]); len(pages) == len(hint.Headings) {
-		marks = nest(hint.Headings, pages)
-	}
-	encodedMarks, err := json.Marshal(marks)
-	if err != nil {
-		return nil, err
-	}
-	if pdf, err = g.engine(ctx, "bookmarks/write", pdf, map[string]string{"bookmarks": string(encodedMarks)}); err != nil {
-		return nil, err
+	headings := listed(hint.Headings)
+	if pages := flatten(read[pdfName]); len(pages) == len(headings) {
+		encodedMarks, err := json.Marshal(nest(headings, pages))
+		if err != nil {
+			return nil, err
+		}
+		if pdf, err = g.engine(ctx, "bookmarks/write", pdf, map[string]string{"bookmarks": string(encodedMarks)}); err != nil {
+			return nil, err
+		}
+	} else {
+		if g.opts.OnOutlineMismatch != nil {
+			g.opts.OnOutlineMismatch(len(headings), len(pages))
+		}
+		if pdf, err = g.convert(ctx, doc, false); err != nil {
+			return nil, err
+		}
 	}
 	encodedMeta, err := json.Marshal(map[string]string{"Title": hint.Title})
 	if err != nil {
 		return nil, err
 	}
 	return g.engine(ctx, "metadata/write", pdf, map[string]string{"metadata": string(encodedMeta)})
+}
+
+// listed is the headings Chromium's outline can list: those with text. A
+// heading with none is never in it.
+func listed(headings []outlineHeading) []outlineHeading {
+	out := make([]outlineHeading, 0, len(headings))
+	for _, h := range headings {
+		if strings.TrimSpace(h.Text) != "" {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // flatten lists each bookmark's page in document order.
