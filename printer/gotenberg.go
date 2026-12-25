@@ -164,30 +164,31 @@ func (g *Gotenberg) convert(ctx context.Context, doc Document, outline bool) ([]
 // form builds Gotenberg's multipart request. Gotenberg's Chromium prints
 // the file named index.html, with footer.html at the foot of each page.
 func (g *Gotenberg) form(doc Document, outline bool) (io.Reader, string, error) {
+	const on = "true"
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	fields := [][2]string{
 		// The document's @page rule sets A4 and the margins.
-		{"preferCssPageSize", "true"},
+		{"preferCssPageSize", on},
 		{"marginTop", "0"},
 		{"marginBottom", "0"},
 		{"marginLeft", "0"},
 		{"marginRight", "0"},
-		{"printBackground", "true"},
+		{"printBackground", on},
 		{"emulatedMediaType", "print"},
 		// Fail rather than print a page whose fonts did not load.
-		{"failOnResourceLoadingFailed", "true"},
+		{"failOnResourceLoadingFailed", on},
 		// Fail rather than print a page whose script threw while rendering.
-		{"failOnConsoleExceptions", "true"},
+		{"failOnConsoleExceptions", on},
 		// A tagged PDF that screen readers can follow.
-		{"generateTaggedPdf", "true"},
+		{"generateTaggedPdf", on},
 	}
 	if g.opts.WaitForExpression != "" {
 		fields = append(fields, [2]string{"waitForExpression", g.opts.WaitForExpression})
 	}
 	if outline {
 		// Bookmarks from the page's headings, to move between sections.
-		fields = append(fields, [2]string{"generateDocumentOutline", "true"})
+		fields = append(fields, [2]string{"generateDocumentOutline", on})
 	}
 	for _, f := range fields {
 		if err := w.WriteField(f[0], f[1]); err != nil {

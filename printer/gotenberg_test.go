@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// zwnj is the zero-width non-joiner Persian writes inside a word.
+const zwnj = "\u200c"
+
 // printRequest is what a print request sent Gotenberg.
 type printRequest struct {
 	path   string
@@ -168,10 +171,10 @@ func TestGotenbergOutline(t *testing.T) {
 		`{"level":1,"text":"پرسشنامه افسردگی بک","keep":true},` +
 		`{"level":2,"text":"خلاصه","keep":true},` +
 		`{"level":3,"text":"Elevated scales","keep":false},` +
-		`{"level":2,"text":"پاسخ‌های شما","keep":true}]}`
+		`{"level":2,"text":"پاسخ` + zwnj + `های شما","keep":true}]}`
 	chromium := `{"report.pdf":[{"title":"بک افسردگی پرسشنامه","page":1,"children":[` +
 		`{"title":"خلاصه","page":1,"children":[{"title":"Elevatedscales","page":1}]},` +
-		`{"title":"شما پاسخ‌های","page":3}]}]}`
+		`{"title":"شما پاسخ` + zwnj + `های","page":3}]}]}`
 	var wrote struct{ bookmarks, metadata string }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
@@ -205,7 +208,7 @@ func TestGotenbergOutline(t *testing.T) {
 		t.Errorf("pdf %q", pdf)
 	}
 	want := `[{"title":"پرسشنامه افسردگی بک","page":1,"children":[` +
-		`{"title":"خلاصه","page":1},{"title":"پاسخ‌های شما","page":3}]}]`
+		`{"title":"خلاصه","page":1},{"title":"پاسخ` + zwnj + `های شما","page":3}]}]`
 	if wrote.bookmarks != want {
 		t.Errorf("bookmarks\n got %s\nwant %s", wrote.bookmarks, want)
 	}

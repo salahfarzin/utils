@@ -84,28 +84,32 @@ func (g *Gotenberg) outline(ctx context.Context, doc Document, pdf []byte) ([]by
 	if err := json.Unmarshal(raw, &read); err != nil {
 		return nil, fmt.Errorf("printer: read bookmarks: %w", err)
 	}
-	headings := listed(hint.Headings)
-	if pages := flatten(read[pdfName]); len(pages) == len(headings) {
-		encodedMarks, err := json.Marshal(nest(headings, pages))
-		if err != nil {
-			return nil, err
-		}
-		if pdf, err = g.engine(ctx, "bookmarks/write", pdf, map[string]string{"bookmarks": string(encodedMarks)}); err != nil {
-			return nil, err
-		}
-	} else {
-		if g.opts.OnOutlineMismatch != nil {
-			g.opts.OnOutlineMismatch(len(headings), len(pages))
-		}
-		if pdf, err = g.convert(ctx, doc, false); err != nil {
-			return nil, err
-		}
+	if pdf, err = g.bookmark(ctx, doc, pdf, listed(hint.Headings), flatten(read[pdfName])); err != nil {
+		return nil, err
 	}
 	encodedMeta, err := json.Marshal(map[string]string{"Title": hint.Title})
 	if err != nil {
 		return nil, err
 	}
 	return g.engine(ctx, "metadata/write", pdf, map[string]string{"metadata": string(encodedMeta)})
+}
+
+// bookmark writes the page's own bookmarks over Chromium's when Chromium
+// made one for each heading listed, pages holding each one's page. When the
+// counts differ, which heading a bookmark is can't be told, so the page is
+// printed again without bookmarks: writing none over Chromium's leaves them.
+func (g *Gotenberg) bookmark(ctx context.Context, doc Document, pdf []byte, headings []outlineHeading, pages []int) ([]byte, error) {
+	if len(pages) != len(headings) {
+		if g.opts.OnOutlineMismatch != nil {
+			g.opts.OnOutlineMismatch(len(headings), len(pages))
+		}
+		return g.convert(ctx, doc, false)
+	}
+	marks, err := json.Marshal(nest(headings, pages))
+	if err != nil {
+		return nil, err
+	}
+	return g.engine(ctx, "bookmarks/write", pdf, map[string]string{"bookmarks": string(marks)})
 }
 
 // listed is the headings Chromium's outline can list: those with text. A
